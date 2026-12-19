@@ -29,7 +29,10 @@ Yahoo Finance for data you've already fetched. Requires internet access to
 
 1. Create a portfolio in the sidebar with a name and starting cash balance.
 2. Buy/sell any ticker by shares or dollar amount, at its current market
-   price (fetched live from Yahoo Finance via `yfinance`).
+   price (fetched live from Yahoo Finance via `yfinance`). Before placing a
+   trade, use **Check price** to see the current quote and the estimated
+   total, cash after, and whether the trade would be rejected, without
+   recording anything.
 3. From your first trade onward, the app reconstructs your portfolio's value
    for every day since, using real historical closes for whatever you held
    on each day — this is what powers the performance chart and the

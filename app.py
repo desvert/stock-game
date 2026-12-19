@@ -20,7 +20,8 @@ from engine.portfolio_service import (
     get_value_history,
     list_portfolios,
 )
-from engine.trading import TradeError, execute_trade, shares_from_dollar_amount
+from engine.trading import TradeError, execute_trade, preview_trade, shares_from_dollar_amount
+from engine.watchlist import add_to_watchlist, get_watchlist_rows, remove_from_watchlist
 
 st.set_page_config(page_title="Paper Trading Game", layout="wide")
 
@@ -105,7 +106,52 @@ with st.form("trade_form"):
     action = tcol2.selectbox("Action", options=[TradeAction.BUY.value, TradeAction.SELL.value])
     amount_mode = tcol3.radio("Size by", options=["Shares", "Dollar amount"], horizontal=True)
     amount = tcol4.number_input("Amount", min_value=0.0, value=0.0, step=1.0)
-    trade_submitted = st.form_submit_button("Place trade")
+    bcol1, bcol2 = st.columns(2)
+    check_submitted = bcol1.form_submit_button("Check price")
+    trade_submitted = bcol2.form_submit_button("Place trade", type="primary")
+
+    if check_submitted:
+        if not ticker:
+            st.error("Enter a ticker to check.")
+        else:
+            try:
+                # Amount 0 means "price only"; otherwise preview the sized trade.
+                sized = amount > 0
+                with get_session() as session:
+                    preview = preview_trade(
+                        session,
+                        portfolio.id,
+                        ticker,
+                        TradeAction(action),
+                        shares=amount if sized and amount_mode == "Shares" else None,
+                        dollar_amount=amount if sized and amount_mode == "Dollar amount" else None,
+                        market_data=market_data,
+                        ttl_seconds=quote_ttl,
+                        force_refresh=force_refresh,
+                    )
+            except (TradeError, MarketDataError) as e:
+                st.error(str(e))
+            else:
+                st.markdown(f"**{preview.ticker}** last price: **${preview.price:,.2f}**")
+                st.caption(
+                    f"Quoted {preview.as_of:%Y-%m-%d %H:%M} UTC · "
+                    f"{'cached (offline or fetch failed)' if preview.source == 'stale-cache' else 'live'}"
+                )
+                if preview.shares is not None:
+                    mcol1, mcol2, mcol3 = st.columns(3)
+                    mcol1.metric("Shares", f"{preview.shares:,.4f}")
+                    mcol2.metric(
+                        "Estimated total", f"${preview.estimated_total:,.2f}"
+                    )
+                    mcol3.metric("Cash after", f"${preview.cash_after:,.2f}")
+                    if preview.action == TradeAction.SELL:
+                        st.caption(f"You hold {preview.held_shares:,.4f} shares of {preview.ticker}.")
+                    if preview.error:
+                        st.error(f"This trade would be rejected: {preview.error}")
+                    else:
+                        st.info("This trade would go through at the price above.")
+                else:
+                    st.caption("Enter a size to see the estimated total and cash after.")
 
     if trade_submitted:
         if not ticker:
@@ -134,6 +180,52 @@ with st.form("trade_form"):
                 st.rerun()
             except (TradeError, MarketDataError) as e:
                 st.error(str(e))
+
+# ---- watchlist ---------------------------------------------------------------
+
+st.subheader("Watchlist")
+with st.form("add_watch", clear_on_submit=True):
+    wcol1, wcol2 = st.columns([3, 1])
+    watch_input = wcol1.text_input("Add a ticker", placeholder="e.g. NVDA", label_visibility="collapsed")
+    if wcol2.form_submit_button("Add to watchlist", use_container_width=True):
+        try:
+            with get_session() as session:
+                add_to_watchlist(session, watch_input)
+            st.rerun()
+        except ValueError as e:
+            st.error(str(e))
+
+with get_session() as session:
+    watch_rows = get_watchlist_rows(session, market_data, ttl_seconds=quote_ttl, force_refresh=force_refresh)
+
+if watch_rows:
+    st.dataframe(
+        pd.DataFrame(
+            [
+                {
+                    "Ticker": r.ticker,
+                    "Price": r.price,
+                    "Quoted (UTC)": r.as_of.strftime("%Y-%m-%d %H:%M") if r.as_of else None,
+                    "Status": (
+                        "cached" if r.source == "stale-cache" else "live" if r.price is not None else f"no quote: {r.error}"
+                    ),
+                }
+                for r in watch_rows
+            ]
+        ).style.format({"Price": lambda v: f"${v:,.2f}" if pd.notna(v) else "—"}),
+        use_container_width=True,
+        hide_index=True,
+    )
+    rcol1, rcol2 = st.columns([3, 1])
+    to_remove = rcol1.selectbox(
+        "Remove from watchlist", options=[r.ticker for r in watch_rows], label_visibility="collapsed"
+    )
+    if rcol2.button("Remove", use_container_width=True):
+        with get_session() as session:
+            remove_from_watchlist(session, to_remove)
+        st.rerun()
+else:
+    st.caption("Nothing on your watchlist yet. Add tickers you're considering.")
 
 # ---- holdings table ----------------------------------------------------------
 
