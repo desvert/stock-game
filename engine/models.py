@@ -43,3 +43,12 @@ class Transaction(SQLModel, table=True):
         """Signed cash impact: negative for buys, positive for sells."""
         signed = self.shares if self.action == TradeAction.SELL else -self.shares
         return signed * self.price
+
+
+class WatchlistItem(SQLModel, table=True):
+    """A ticker the user is keeping an eye on. Global (not per-portfolio): a
+    watchlist is about what you're considering, not what you own."""
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    ticker: str = Field(index=True, unique=True)
+    added_at: datetime = Field(default_factory=datetime.utcnow)
